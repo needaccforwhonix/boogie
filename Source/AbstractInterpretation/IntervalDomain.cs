@@ -47,7 +47,7 @@ namespace Microsoft.Boogie.AbstractInterpretation
 
     public class Node
     {
-      public readonly Variable V; // variable has type bool or int
+      public readonly Variable V;
 
       // For an integer variable (Lo,Hi) indicates Lo <= V < Hi, where Lo==null means no lower bound and Hi==null means no upper bound.
       // For a real variable (Lo,Hi) indicates Lo <= V <= Hi, where Lo==null means no lower bound and Hi==null means no upper bound.
@@ -79,6 +79,7 @@ namespace Microsoft.Boogie.AbstractInterpretation
       public Node(Variable v, BigInteger? lo, BigInteger? hi)
       {
         Contract.Requires(lo != null || hi != null); // don't accept empty constraints
+        Contract.Assert(!v.TypedIdent.Type.IsFloat);
         V = v;
         Lo = lo;
         Hi = hi;
@@ -289,31 +290,7 @@ namespace Microsoft.Boogie.AbstractInterpretation
         }
         else
         {
-          Contract.Assert(V.TypedIdent.Type.IsFloat);
-          Expr e = Expr.True;
-          if (Lo != null && Hi != null && Lo == Hi)
-          {
-            // produce an equality
-            var ide = new IdentifierExpr(Token.NoToken, V);
-            e = Expr.And(e, BplEq(ide, NumberToExpr((BigInteger) Lo, V.TypedIdent.Type)));
-          }
-          else
-          {
-            // produce a (possibly empty) conjunction of inequalities
-            if (Lo != null)
-            {
-              var ide = new IdentifierExpr(Token.NoToken, V);
-              e = Expr.And(e, BplLe(NumberToExpr((BigInteger) Lo, V.TypedIdent.Type), ide));
-            }
-
-            if (Hi != null)
-            {
-              var ide = new IdentifierExpr(Token.NoToken, V);
-              e = Expr.And(e, BplLe(ide, NumberToExpr((BigInteger) Hi, V.TypedIdent.Type)));
-            }
-          }
-
-          return e;
+          throw new Cce.UnreachableException();
         }
       }
     }
@@ -323,10 +300,6 @@ namespace Microsoft.Boogie.AbstractInterpretation
       if (ty.IsReal)
       {
         return Expr.Literal(BaseTypes.BigDec.FromBigInt(n));
-      }
-      else if (ty.IsFloat)
-      {
-        return Expr.Literal(BaseTypes.BigFloat.FromBigInt(n, ty.FloatSignificand, ty.FloatExponent));
       }
       else
       {
@@ -724,6 +697,12 @@ namespace Microsoft.Boogie.AbstractInterpretation
               var n = new Node(v, null, BigInteger.One);
               return new E(n);
             }
+
+            var pushed = Expr.Not(e.Args[0]);
+            if (pushed is not NAryExpr { Fun: UnaryOperator { Op: UnaryOperator.Opcode.Not } })
+            {
+              return Constraint(pushed, state);
+            }
           }
         }
         else if (e.Fun is BinaryOperator)
@@ -956,21 +935,6 @@ namespace Microsoft.Boogie.AbstractInterpretation
           Lo = floor;
           Hi = ceiling;
         }
-        else if (node.Val is BigFloat)
-        {
-          var bf = (BigFloat) node.Val;
-          if (bf.TryFloorCeiling(out var floor, out var ceiling))
-          {
-            Lo = floor;
-            Hi = ceiling;
-          }
-          else
-          {
-            // NaN, an infinity, or bounds too wide to compute
-            Lo = null;
-            Hi = null;
-          }
-        }
         else if (node.Val is bool)
         {
           if ((bool) node.Val)
@@ -986,6 +950,9 @@ namespace Microsoft.Boogie.AbstractInterpretation
             Hi = one;
           }
         }
+
+        // No case for BigFloat: integer bounds cannot describe a float (see FloatType).
+        Contract.Assert(node.Val is not BigFloat || (Lo == null && Hi == null));
 
         return node;
       }
@@ -1285,24 +1252,18 @@ namespace Microsoft.Boogie.AbstractInterpretation
               break;
             case BinaryOperator.Opcode.Mul:
               // this uses an incomplete approximation that could be tightened up
-              if (lo0 != null && lo1 != null)
+              if (lo0 != null && lo1 != null && 0 <= (BigInteger) lo0 && 0 <= (BigInteger) lo1)
               {
-                if (0 <= (BigInteger) lo0 && 0 <= (BigInteger) lo1)
-                {
-                  Lo = lo0 * lo1;
-                  Hi = hi0 == null || hi1 == null ? null : isReal ? hi0 * hi1 : (hi0 - 1) * (hi1 - 1) + 1;
-                }
-                else if ((BigInteger) lo0 < 0 && (BigInteger) lo1 < 0)
-                {
-                  Lo = null; // approximation
-                  Hi = isReal ? lo0 * lo1 : lo0 * lo1 + 1;
-                }
+                Lo = lo0 * lo1;
+                Hi = hi0 == null || hi1 == null ? null : isReal ? hi0 * hi1 : (hi0 - 1) * (hi1 - 1) + 1;
               }
 
               break;
             case BinaryOperator.Opcode.Div:
+            case BinaryOperator.Opcode.RealDiv:
               // this uses an incomplete approximation that could be tightened up
-              if (lo0 != null && lo1 != null && 0 <= (BigInteger) lo0 && 0 <= (BigInteger) lo1)
+              // A zero divisor leaves the result unspecified.
+              if (lo0 != null && lo1 != null && 0 <= (BigInteger) lo0 && 1 <= (BigInteger) lo1)
               {
                 Lo = BigInteger.Zero;
                 Hi = hi0;
@@ -1311,7 +1272,7 @@ namespace Microsoft.Boogie.AbstractInterpretation
               break;
             case BinaryOperator.Opcode.Mod:
               // this uses an incomplete approximation that could be tightened up
-              if (lo0 != null && lo1 != null && 0 <= (BigInteger) lo0 && 0 <= (BigInteger) lo1)
+              if (lo0 != null && lo1 != null && 0 <= (BigInteger) lo0 && 1 <= (BigInteger) lo1)
               {
                 Lo = BigInteger.Zero;
                 Hi = hi1;
@@ -1323,23 +1284,8 @@ namespace Microsoft.Boogie.AbstractInterpretation
               }
 
               break;
-            case BinaryOperator.Opcode.RealDiv:
-              // this uses an incomplete approximation that could be tightened up
-              if (lo0 != null && lo1 != null && 0 <= (BigInteger) lo0 && 0 <= (BigInteger) lo1)
-              {
-                Lo = BigInteger.Zero;
-                Hi = 1 <= (BigInteger) lo1 ? hi0 : null;
-              }
-
-              break;
             case BinaryOperator.Opcode.Pow:
-              // this uses an incomplete approximation that could be tightened up
-              if (lo0 != null && lo1 != null && 0 <= (BigInteger) lo0 && 0 <= (BigInteger) lo1)
-              {
-                Lo = 1 <= (BigInteger) lo1 ? BigInteger.One : BigInteger.Zero;
-                Hi = hi1;
-              }
-
+              // the exponent's bounds do not carry over to x ** y
               break;
             default:
               break;

@@ -275,6 +275,11 @@ namespace Microsoft.Boogie.VCExprAST
     {
       return PrintNAry("FieldAccess", node, wr);
     }
+
+    public bool VisitFieldUpdateOp(VCExprNAry node, TextWriter wr)
+    {
+      return PrintNAry("FieldUpdate", node, wr);
+    }
     
     public bool VisitIsConstructorOp(VCExprNAry node, TextWriter wr)
     {
@@ -429,16 +434,6 @@ namespace Microsoft.Boogie.VCExprAST
     public bool VisitGeOp(VCExprNAry node, TextWriter wr)
     {
       return PrintNAry(">=", node, wr);
-    }
-
-    public bool VisitSubtypeOp(VCExprNAry node, TextWriter wr)
-    {
-      return PrintNAry("<:", node, wr);
-    }
-
-    public bool VisitSubtype3Op(VCExprNAry node, TextWriter wr)
-    {
-      return PrintNAry("<::", node, wr);
     }
 
     public bool VisitToIntOp(VCExprNAry node, TextWriter wr)

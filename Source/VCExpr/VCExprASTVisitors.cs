@@ -67,6 +67,7 @@ namespace Microsoft.Boogie.VCExprAST
     Result VisitImpliesOp(VCExprNAry node, Arg arg);
     Result VisitDistinctOp(VCExprNAry node, Arg arg);
     Result VisitFieldAccessOp(VCExprNAry node, Arg arg);
+    Result VisitFieldUpdateOp(VCExprNAry node, Arg arg);
     Result VisitIsConstructorOp(VCExprNAry node, Arg arg);
     Result VisitSelectOp(VCExprNAry node, Arg arg);
     Result VisitStoreOp(VCExprNAry node, Arg arg);
@@ -94,8 +95,6 @@ namespace Microsoft.Boogie.VCExprAST
     Result VisitLeOp(VCExprNAry node, Arg arg);
     Result VisitGtOp(VCExprNAry node, Arg arg);
     Result VisitGeOp(VCExprNAry node, Arg arg);
-    Result VisitSubtypeOp(VCExprNAry node, Arg arg);
-    Result VisitSubtype3Op(VCExprNAry node, Arg arg);
     Result VisitToIntOp(VCExprNAry node, Arg arg);
     Result VisitToRealOp(VCExprNAry node, Arg arg);
     Result VisitBoogieFunctionOp(VCExprNAry node, Arg arg);
@@ -151,6 +150,12 @@ namespace Microsoft.Boogie.VCExprAST
     }
 
     public Result VisitFieldAccessOp(VCExprNAry node, Arg arg)
+    {
+      Contract.Requires(node != null);
+      throw new NotImplementedException();
+    }
+
+    public Result VisitFieldUpdateOp(VCExprNAry node, Arg arg)
     {
       Contract.Requires(node != null);
       throw new NotImplementedException();
@@ -313,18 +318,6 @@ namespace Microsoft.Boogie.VCExprAST
     }
 
     public Result VisitGeOp(VCExprNAry node, Arg arg)
-    {
-      Contract.Requires(node != null);
-      throw new NotImplementedException();
-    }
-
-    public Result VisitSubtypeOp(VCExprNAry node, Arg arg)
-    {
-      Contract.Requires(node != null);
-      throw new NotImplementedException();
-    }
-
-    public Result VisitSubtype3Op(VCExprNAry node, Arg arg)
     {
       Contract.Requires(node != null);
       throw new NotImplementedException();
@@ -1096,10 +1089,13 @@ namespace Microsoft.Boogie.VCExprAST
   public class SubstitutingVCExprVisitor
     : MutatingVCExprVisitor<VCExprSubstitution>
   {
-    public SubstitutingVCExprVisitor(VCExpressionGenerator gen)
+    private readonly bool freshenLetBindings;
+
+    public SubstitutingVCExprVisitor(VCExpressionGenerator gen, bool freshenLetBindings = false)
       : base(gen)
     {
       Contract.Requires(gen != null);
+      this.freshenLetBindings = freshenLetBindings;
     }
 
     // can be overwritten if names of bound variables are to be changed
@@ -1189,8 +1185,22 @@ namespace Microsoft.Boogie.VCExprAST
           newBody = Mutate(node.Body, substitution);
         Contract.Assert(newBody != null);
 
+        var instantiationLabels = new Dictionary<VCExprVar, HashSet<string>>();
+        for (int i = 0; i < boundVars.Count; i++)
+        {
+          if (node.Info.instantiationLabels.TryGetValue(node.BoundVars[i], out var labels))
+          {
+            instantiationLabels.Add(boundVars[i], new HashSet<string>(labels));
+          }
+        }
+        var instantiationExprs = node.Info.instantiationExprs.ToDictionary(
+          pair => pair.Key,
+          pair => pair.Value.Select(expression => Mutate(expression, substitution)).ToHashSet());
+        var info = new VCQuantifierInfo(node.Info.qid, node.Info.uniqueId, node.Info.weight,
+          instantiationLabels, instantiationExprs);
+
         return Gen.Quantify(node.Quan, typeParams, boundVars,
-          newTriggers, node.Info, newBody);
+          newTriggers, info, newBody);
       }
       finally
       {
@@ -1224,7 +1234,7 @@ namespace Microsoft.Boogie.VCExprAST
         List<VCExprVar>
           newBoundVars = node.BoundVars;
         Contract.Assert(Cce.NonNullElements(newBoundVars));
-        if (!substitution.TypeSubstIsEmpty)
+        if (freshenLetBindings || !substitution.TypeSubstIsEmpty)
         {
           // replace each bound term variable with a fresh variable of correct type
           newBoundVars = new List<VCExprVar>();
@@ -1320,6 +1330,11 @@ namespace Microsoft.Boogie.VCExprAST
     }
 
     public virtual Result VisitFieldAccessOp(VCExprNAry node, Arg arg)
+    {
+      return StandardResult(node, arg);
+    }
+
+    public virtual Result VisitFieldUpdateOp(VCExprNAry node, Arg arg)
     {
       return StandardResult(node, arg);
     }
@@ -1465,16 +1480,6 @@ namespace Microsoft.Boogie.VCExprAST
     }
 
     public virtual Result VisitGeOp(VCExprNAry node, Arg arg)
-    {
-      return StandardResult(node, arg);
-    }
-
-    public virtual Result VisitSubtypeOp(VCExprNAry node, Arg arg)
-    {
-      return StandardResult(node, arg);
-    }
-
-    public virtual Result VisitSubtype3Op(VCExprNAry node, Arg arg)
     {
       return StandardResult(node, arg);
     }

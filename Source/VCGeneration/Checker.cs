@@ -53,7 +53,20 @@ namespace Microsoft.Boogie
     public VCGenOptions Options => Pool.Options;
     public CheckerPool Pool { get; }
 
-    public void GetReady()
+    internal void Prepare(Program program, Split split)
+    {
+      if (WillingToHandle(program) &&
+          (split == null || SolverOptions.RandomSeed == split.RandomSeed && !Options.Prune))
+      {
+        GetReady();
+        return;
+      }
+
+      Target(program, TheoremProver.Context, split);
+      GetReady();
+    }
+
+    private void GetReady()
     {
       Contract.Requires(IsIdle);
 
@@ -69,15 +82,15 @@ namespace Microsoft.Boogie
         await thmProver.GoBackToIdle().WaitAsync(TimeSpan.FromMilliseconds(100));
         Pool.AddChecker(this);
       }
-      catch(TimeoutException) {
-        Pool.CheckerDied();
+      catch(Exception) {
+        Pool.ReleaseCheckerPoolSemaphore();
         Close();
       }
     }
 
     public Task ProverTask { get; set; }
 
-    public bool WillingToHandle(Program prog)
+    private bool WillingToHandle(Program prog)
     {
       return status == CheckerStatus.Idle && (prog == null || Program == prog);
     }
@@ -126,7 +139,7 @@ namespace Microsoft.Boogie
       gen = prover.VCExprGen;
     }
 
-    public void Target(Program prog, ProverContext ctx, Split split)
+    private void Target(Program prog, ProverContext ctx, Split split)
     {
       /* We should not traverse implementations other than the current one, because they might be in the process of being modified.
        */
@@ -269,10 +282,10 @@ namespace Microsoft.Boogie
     }
 
 
-    private async Task Check(string descriptiveName, VCExpr vc, CancellationToken cancellationToken) {
+    private async Task Check(string descriptiveName, VCExpr vc, CancellationToken cancellationToken, VCExpr queryAxioms) {
       try {
         outcome = await thmProver.Check(descriptiveName, vc, Cce.NonNull(handler), Options.ErrorLimit,
-          cancellationToken);
+          cancellationToken, queryAxioms);
       }
       catch (OperationCanceledException) {
         throw;
@@ -318,7 +331,8 @@ namespace Microsoft.Boogie
       proverRunTime = ProverStopwatch.Elapsed;
     }
 
-    public async Task BeginCheck(string descriptiveName, VCExpr vc, ProverInterface.ErrorHandler handler, uint timeout, uint rlimit, CancellationToken cancellationToken)
+    public async Task BeginCheck(string descriptiveName, VCExpr vc, ProverInterface.ErrorHandler handler, uint timeout,
+      uint rlimit, CancellationToken cancellationToken, VCExpr queryAxioms = null)
     {
       Contract.Requires(descriptiveName != null);
       Contract.Requires(vc != null);
@@ -330,13 +344,13 @@ namespace Microsoft.Boogie
       outputExn = null;
       this.handler = handler;
 
-      await thmProver.Reset(gen);
+      await thmProver.Reset(gen, queryAxioms);
       SetTimeout(timeout);
       SetRlimit(rlimit);
 
       ProverStart = DateTime.UtcNow;
       ProverStopwatch.Restart();
-      ProverTask = Check(descriptiveName, vc, cancellationToken);
+      ProverTask = Check(descriptiveName, vc, cancellationToken, queryAxioms);
     }
 
     public SolverOutcome ReadOutcome()
@@ -388,11 +402,11 @@ namespace Microsoft.Boogie
     }
 
     public override Task<SolverOutcome> Check(string descriptiveName, VCExpr vc, ErrorHandler handler, int errorLimit,
-      CancellationToken cancellationToken) {
+      CancellationToken cancellationToken, VCExpr queryAxioms = null) {
       throw new NotImplementedException();
     }
 
-    public override Task Reset(VCExpressionGenerator gen)
+    public override Task Reset(VCExpressionGenerator gen, VCExpr queryAxioms = null)
     {
       throw new NotImplementedException();
     }

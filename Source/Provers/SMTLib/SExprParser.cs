@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.Boogie;
 
@@ -12,18 +13,36 @@ public class SExprParser
 {
   private int linePos;
   private string currLine;
-  private readonly AsyncQueue<string> sexpLines = new();
+  private readonly Channel<string> sexpLines = Channel.CreateUnbounded<string>();
 
   public event Action<string> ErrorHandler;
 
+  public bool EndOfInput { get; private set; }
+
   public void AddLine(string line)
   {
-    sexpLines.Enqueue(line);
+    sexpLines.Writer.TryWrite(line);
   }
 
-  Task<string> ReadLine()
+  public void EndInput()
   {
-    return sexpLines.Dequeue();
+    sexpLines.Writer.TryWrite(null);
+  }
+
+  async Task<string> ReadLine()
+  {
+    if (EndOfInput)
+    {
+      return null;
+    }
+
+    var line = await sexpLines.Reader.ReadAsync();
+    if (line == null)
+    {
+      EndOfInput = true;
+    }
+
+    return line;
   }
   
   async Task<char> SkipWs()

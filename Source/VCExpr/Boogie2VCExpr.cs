@@ -482,11 +482,6 @@ namespace Microsoft.Boogie.VCExprAST
       Contract.Requires(node != null);
       Contract.Ensures(Contract.Result<VCExpr>() != null);
 
-      if (node.Fun is FieldUpdate fieldUpdate)
-      {
-        return TranslateNAryExpr(fieldUpdate.Update(Token.NoToken, node.Args[0], node.Args[1]));
-      }
-      
       bool flipContextForArg0 = false;
       if (node.Fun is UnaryOperator)
       {
@@ -1303,19 +1298,11 @@ namespace Microsoft.Boogie.VCExprAST
 
     public VCExpr Visit(MapSelect mapSelect)
     {
-      if (GenerationOptions.Options.TypeEncodingMethod == CoreOptions.TypeEncoding.Monomorphic && args.Count == 1 && typeArgs.Count == 0)
-      {
-        return args[0];
-      }
       return Gen.Select(this.args, this.typeArgs);
     }
 
     public VCExpr Visit(MapStore mapStore)
     {
-      if (GenerationOptions.Options.TypeEncodingMethod == CoreOptions.TypeEncoding.Monomorphic && args.Count == 2 && typeArgs.Count == 0)
-      {
-        return args[1];
-      }
       return Gen.Store(this.args, this.typeArgs);
     }
 
@@ -1368,7 +1355,13 @@ namespace Microsoft.Boogie.VCExprAST
 
     public VCExpr Visit(FieldUpdate fieldUpdate)
     {
-      throw new Cce.UnreachableException();
+      var expr = this.args[0];
+      foreach (var accessor in fieldUpdate.FieldAccess.Accessors)
+      {
+        expr = Gen.Function(new VCExprFieldUpdateOp(fieldUpdate.DatatypeTypeCtorDecl, accessor),
+          expr, this.args[1]);
+      }
+      return expr;
     }
     
     public VCExpr Visit(IsConstructor isConstructor)
